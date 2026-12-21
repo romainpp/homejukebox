@@ -23,7 +23,7 @@ from typing import Any, Optional
 
 import soco
 from soco import SoCo
-from soco.data_structures import DidlObject, DidlTrack
+from soco.data_structures import DidlItem, DidlObject
 from soco.data_structures_entry import from_didl_string
 from soco.exceptions import SoCoException
 
@@ -50,7 +50,7 @@ def _item_to_dict(item: Any, device_ip: str, queue_index: Optional[int] = None) 
     item_class = getattr(item, "item_class", "") or ""
     is_container = item_class.startswith("object.container")
     if not item_class:
-        is_container = not isinstance(item, DidlTrack)
+        is_container = not isinstance(item, DidlItem)
     is_track = not is_container
 
     d: dict[str, Any] = {
@@ -374,7 +374,7 @@ class SonosController:
                 child_class = getattr(child, "item_class", "") or ""
                 child_is_container = child_class.startswith("object.container")
                 if not child_class:
-                    child_is_container = not isinstance(child, DidlTrack)
+                    child_is_container = not isinstance(child, DidlItem)
                 if not child_is_container:
                     dev.add_to_queue(child)
                     count += 1
