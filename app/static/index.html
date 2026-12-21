@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f0f1a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>HomeJukebox</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
+</head>
+<body>
+
+  <!-- Connection banner -->
+  <div id="connection-banner" class="banner hidden">
+    <span id="connection-message">Connecting to Sonos…</span>
+    <button id="btn-reconnect" class="btn btn-small">Retry</button>
+  </div>
+
+  <!-- ====== View: Now Playing ====== -->
+  <section id="view-now-playing" class="view active">
+    <header class="view-header">
+      <h1>HomeJukebox</h1>
+      <span id="room-name" class="room-badge"></span>
+    </header>
+
+    <div class="now-playing-card">
+      <div class="album-art-wrapper">
+        <img id="np-album-art" class="album-art" src="" alt="" onerror="this.style.display='none'">
+        <div id="np-album-art-placeholder" class="album-art placeholder">🎵</div>
+      </div>
+      <div class="track-info">
+        <div id="np-title" class="track-title">Nothing playing</div>
+        <div id="np-artist" class="track-artist"></div>
+        <div id="np-album" class="track-album"></div>
+      </div>
+      <div id="np-state" class="state-badge"></div>
+    </div>
+
+    <!-- Seek bar -->
+    <div class="seek-container">
+      <span id="seek-position" class="time-label">0:00</span>
+      <input type="range" id="seek-bar" class="seek-bar" min="0" max="100" value="0" step="1">
+      <span id="seek-duration" class="time-label">0:00</span>
+    </div>
+
+    <!-- Transport controls -->
+    <div class="transport-controls">
+      <button id="btn-prev" class="btn btn-transport" title="Previous">⏮</button>
+      <button id="btn-play-pause" class="btn btn-transport btn-play" title="Play/Pause">▶</button>
+      <button id="btn-next" class="btn btn-transport" title="Next">⏭</button>
+      <button id="btn-stop" class="btn btn-transport" title="Stop">⏹</button>
+    </div>
+
+    <!-- Volume -->
+    <div class="volume-container">
+      <button id="btn-mute" class="btn btn-icon" title="Mute">🔊</button>
+      <input type="range" id="volume-bar" class="volume-bar" min="0" max="100" value="30" step="1">
+      <span id="volume-label" class="time-label">30</span>
+    </div>
+
+    <!-- Up next preview -->
+    <div class="section-header">
+      <h2>Up next</h2>
+      <button class="btn btn-link" data-nav="queue">Full queue →</button>
+    </div>
+    <ul id="up-next-list" class="track-list"></ul>
+  </section>
+
+  <!-- ====== View: Queue ====== -->
+  <section id="view-queue" class="view">
+    <header class="view-header">
+      <h1>Queue</h1>
+      <div class="header-actions">
+        <button id="btn-refresh-queue" class="btn btn-icon" title="Refresh">🔄</button>
+        <button id="btn-clear-queue" class="btn btn-icon btn-danger" title="Clear queue">🗑️</button>
+      </div>
+    </header>
+    <p id="queue-count" class="muted"></p>
+    <ul id="queue-list" class="track-list"></ul>
+  </section>
+
+  <!-- ====== View: Browse ====== -->
+  <section id="view-browse" class="view">
+    <header class="view-header">
+      <h1 id="browse-title">Browse</h1>
+      <button id="btn-browse-back" class="btn btn-icon hidden" title="Back">←</button>
+    </header>
+    <div id="browse-breadcrumb" class="breadcrumb"></div>
+    <ul id="browse-list" class="track-list"></ul>
+    <div id="browse-loading" class="loading hidden">Loading…</div>
+    <button id="btn-browse-more" class="btn btn-secondary btn-block hidden">Load more</button>
+  </section>
+
+  <!-- ====== View: Search ====== -->
+  <section id="view-search" class="view">
+    <header class="view-header">
+      <h1>Search</h1>
+    </header>
+    <div class="search-container">
+      <input type="search" id="search-input" class="search-input" placeholder="Search your music library…" autocomplete="off">
+      <select id="search-category" class="search-category">
+        <option value="tracks">Tracks</option>
+        <option value="albums">Albums</option>
+        <option value="artists">Artists</option>
+      </select>
+    </div>
+    <ul id="search-results" class="track-list"></ul>
+    <div id="search-loading" class="loading hidden">Searching…</div>
+  </section>
+
+  <!-- ====== Bottom navigation ====== -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-nav="now-playing">
+      <span class="nav-icon">▶️</span><span class="nav-label">Playing</span>
+    </button>
+    <button class="nav-btn" data-nav="queue">
+      <span class="nav-icon">📋</span><span class="nav-label">Queue</span>
+    </button>
+    <button class="nav-btn" data-nav="browse">
+      <span class="nav-icon">🎵</span><span class="nav-label">Browse</span>
+    </button>
+    <button class="nav-btn" data-nav="search">
+      <span class="nav-icon">🔍</span><span class="nav-label">Search</span>
+    </button>
+  </nav>
+
+  <!-- Toast notifications -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Confirm dialog -->
+  <div id="confirm-dialog" class="dialog-overlay hidden">
+    <div class="dialog">
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button id="confirm-cancel" class="btn btn-secondary">Cancel</button>
+        <button id="confirm-ok" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

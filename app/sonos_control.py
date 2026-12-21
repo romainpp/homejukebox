@@ -1,0 +1,484 @@
+"""Sonos control wrapper around SoCo.
+
+Handles speaker discovery, now-playing, queue management, music library
+browsing (NAS share + Sonos playlists/favorites) and playback control.
+All communication is local (UPnP/SOAP) — no Sonos cloud account required.
+
+API notes (verified against SoCo source):
+- MusicLibrary.get_music_library_information(search_type, ...) -> SearchResult
+- MusicLibrary.browse(ml_item, ...) -> SearchResult  (uses ml_item.item_id)
+- MusicLibrary.browse_by_idstring(search_type, idstring, ...) -> SearchResult
+- SearchResult has .items, .total_matches, .number_returned
+- SoCo device: get_queue(), queue_size, add_to_queue(didl_item),
+  add_uri_to_queue(uri), remove_from_queue(index), clear_queue(),
+  play_from_queue(index), play/pause/stop/next/previous/seek,
+  get_current_track_info(), get_current_transport_info(), volume, mute
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from typing import Any, Optional
+
+import soco
+from soco import SoCo
+from soco.data_structures import DidlObject, DidlTrack
+from soco.data_structures_entry import from_didl_string
+from soco.exceptions import SoCoException
+
+# ---------------------------------------------------------------------------
+# Browsable top-level categories shown in the UI.
+# "soco_type" maps to SoCo's MusicLibrary SEARCH_TRANSLATION keys.
+# ---------------------------------------------------------------------------
+BROWSE_CATEGORIES = [
+    {"id": "artists",         "label": "Artists",            "soco_type": "artists",         "icon": "🎤"},
+    {"id": "albums",          "label": "Albums",             "soco_type": "albums",          "icon": "💿"},
+    {"id": "tracks",          "label": "All tracks",         "soco_type": "tracks",          "icon": "🎵"},
+    {"id": "genres",          "label": "Genres",             "soco_type": "genres",          "icon": "🏷️"},
+    {"id": "playlists",       "label": "Imported playlists",  "soco_type": "playlists",       "icon": "📋"},
+    {"id": "sonos_playlists", "label": "Sonos playlists",     "soco_type": "sonos_playlists", "icon": "📻"},
+    {"id": "favorites",       "label": "Favorites",           "soco_type": "sonos_favorites", "icon": "⭐"},
+]
+
+_CATEGORY_MAP = {c["id"]: c for c in BROWSE_CATEGORIES}
+
+
+def _item_to_dict(item: Any, device_ip: str, queue_index: Optional[int] = None) -> dict:
+    """Normalise a SoCo DIDL item into a JSON-friendly dict."""
+    # Determine track vs container from the DIDL class, with isinstance fallback.
+    item_class = getattr(item, "item_class", "") or ""
+    is_container = item_class.startswith("object.container")
+    if not item_class:
+        is_container = not isinstance(item, DidlTrack)
+    is_track = not is_container
+
+    d: dict[str, Any] = {
+        "title": getattr(item, "title", "Unknown") or "Unknown",
+        "item_id": getattr(item, "item_id", "") or "",
+        "parent_id": getattr(item, "parent_id", "") or "",
+        "is_track": is_track,
+        "is_container": is_container,
+    }
+    creator = getattr(item, "creator", None)
+    if creator:
+        d["artist"] = creator
+    album = getattr(item, "album", None)
+    if album:
+        d["album"] = album
+    # URI: DidlTrack has .uri via its first resource; containers may not.
+    uri = getattr(item, "uri", None)
+    if not uri:
+        resources = getattr(item, "resources", None) or []
+        if resources:
+            uri = getattr(resources[0], "uri", None)
+    if uri:
+        d["uri"] = uri
+    # Album art — make absolute so the browser can load it from the speaker.
+    art = getattr(item, "album_art_uri", None)
+    if art:
+        if art.startswith("http://") or art.startswith("https://"):
+            d["album_art"] = art
+        else:
+            d["album_art"] = f"http://{device_ip}:1400{art}"
+    if queue_index is not None:
+        d["queue_index"] = queue_index
+    return d
+
+
+class SonosController:
+    """Thread-safe wrapper around a single Sonos speaker."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._device: Optional[SoCo] = None
+        self._room_name: str = os.environ.get("SONOS_ROOM", "").strip()
+        self._fixed_ip: str = os.environ.get("SONOS_IP", "").strip()
+        self._last_error: Optional[str] = None
+
+    # -- discovery ----------------------------------------------------------
+
+    def discover(self) -> list[dict]:
+        """Discover all Sonos speakers on the network."""
+        try:
+            devices = soco.discover(timeout=5)
+            result = []
+            for dev in devices or []:
+                try:
+                    result.append({
+                        "name": dev.player_name,
+                        "ip": dev.ip_address,
+                        "uid": dev.uid,
+                        "is_coordinator": dev.is_coordinator,
+                    })
+                except SoCoException:
+                    continue
+            return result
+        except Exception as exc:  # noqa: BLE001
+            self._last_error = str(exc)
+            return []
+
+    def connect(self) -> bool:
+        """Connect to the configured (or first discovered) speaker."""
+        with self._lock:
+            try:
+                if self._fixed_ip:
+                    self._device = SoCo(self._fixed_ip)
+                else:
+                    devices = soco.discover(timeout=5)
+                    if not devices:
+                        self._last_error = "No Sonos speaker found on the network."
+                        return False
+                    devices = list(devices)
+                    if self._room_name:
+                        for dev in devices:
+                            if dev.player_name.lower() == self._room_name.lower():
+                                self._device = dev
+                                break
+                        if self._device is None:
+                            self._last_error = (
+                                f"Speaker '{self._room_name}' not found. "
+                                f"Available: {[d.player_name for d in devices]}"
+                            )
+                            return False
+                    else:
+                        # Prefer the coordinator of a group, else first found.
+                        self._device = next(
+                            (d for d in devices if d.is_coordinator), devices[0]
+                        )
+                # Sanity check: speak to the device.
+                self._device.player_name  # noqa: B018
+                self._last_error = None
+                return True
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = str(exc)
+                self._device = None
+                return False
+
+    # -- helpers ------------------------------------------------------------
+
+    @property
+    def device(self) -> SoCo:
+        if self._device is None:
+            if not self.connect():
+                raise ConnectionError(
+                    self._last_error or "Could not connect to a Sonos speaker."
+                )
+        assert self._device is not None
+        return self._device
+
+    @property
+    def connected(self) -> bool:
+        return self._device is not None
+
+    @property
+    def room_name(self) -> str:
+        try:
+            return self.device.player_name
+        except Exception:  # noqa: BLE001
+            return "Unknown room"
+
+    @property
+    def last_error(self) -> Optional[str]:
+        return self._last_error
+
+    def _ip(self) -> str:
+        return self.device.ip_address
+
+    def _make_container_ref(self, item_id: str) -> DidlObject:
+        """Create a minimal DidlObject that references an item by its ID.
+
+        Used with MusicLibrary.browse() which only reads .item_id to
+        drill into a container.
+        """
+        return DidlObject(
+            resources=[],
+            title="",
+            parent_id="",
+            item_id=item_id,
+        )
+
+    def _get_item_metadata(self, item_id: str) -> Optional[DidlObject]:
+        """Fetch an item's full DIDL metadata via ContentDirectory BrowseMetadata.
+
+        Returns a DidlObject (e.g. DidlTrack) that can be passed directly
+        to device.add_to_queue(), preserving all streaming-service metadata.
+        """
+        response = self.device.contentDirectory.Browse([
+            ("ObjectID", item_id),
+            ("BrowseFlag", "BrowseMetadata"),
+            ("Filter", "*"),
+            ("StartingIndex", 0),
+            ("RequestedCount", 1),
+            ("SortCriteria", ""),
+        ])
+        result_xml = response.get("Result", "")
+        if not result_xml:
+            return None
+        items = from_didl_string(result_xml)
+        return items[0] if items else None
+
+    # -- now playing / transport --------------------------------------------
+
+    def get_now_playing(self) -> dict:
+        dev = self.device
+        try:
+            track = dev.get_current_track_info()
+        except SoCoException as exc:
+            return {"error": str(exc), "state": "unknown"}
+
+        try:
+            transport = dev.get_current_transport_info()
+            state = transport.get("current_transport_state", "UNKNOWN")
+        except SoCoException:
+            state = "UNKNOWN"
+
+        art = track.get("album_art", "")
+        if art and not art.startswith("http"):
+            art = f"http://{dev.ip_address}:1400{art}"
+
+        return {
+            "room": dev.player_name,
+            "state": state,  # PLAYING, PAUSED_PLAYBACK, STOPPED, TRANSITIONING
+            "title": track.get("title", ""),
+            "artist": track.get("artist", ""),
+            "album": track.get("album", ""),
+            "album_art": art or None,
+            "duration": track.get("duration", ""),
+            "position": track.get("position", ""),
+            "uri": track.get("uri", ""),
+        }
+
+    def get_queue(self, start: int = 0, max_items: int = 200) -> dict:
+        dev = self.device
+        try:
+            items = dev.get_queue(start=start, max_items=max_items)
+        except SoCoException as exc:
+            return {"error": str(exc), "items": [], "total": 0}
+
+        try:
+            total = dev.queue_size
+        except Exception:  # noqa: BLE001
+            total = len(items)
+
+        ip = dev.ip_address
+        return {
+            "room": dev.player_name,
+            "items": [
+                _item_to_dict(item, ip, queue_index=start + i)
+                for i, item in enumerate(items)
+            ],
+            "total": total,
+            "start": start,
+        }
+
+    # -- playback control ----------------------------------------------------
+
+    def play(self) -> dict:
+        self.device.play()
+        return {"ok": True}
+
+    def pause(self) -> dict:
+        self.device.pause()
+        return {"ok": True}
+
+    def play_pause(self) -> dict:
+        dev = self.device
+        state = dev.get_current_transport_info().get("current_transport_state", "")
+        if state == "PLAYING":
+            dev.pause()
+        else:
+            dev.play()
+        return {"ok": True}
+
+    def next(self) -> dict:
+        dev = self.device
+        try:
+            dev.next()
+        except AttributeError:
+            dev.avTransport.Next([("InstanceID", 0)])
+        return {"ok": True}
+
+    def previous(self) -> dict:
+        dev = self.device
+        try:
+            dev.previous()
+        except AttributeError:
+            dev.avTransport.Previous([("InstanceID", 0)])
+        return {"ok": True}
+
+    def stop(self) -> dict:
+        self.device.stop()
+        return {"ok": True}
+
+    def set_volume(self, volume: int) -> dict:
+        vol = max(0, min(100, int(volume)))
+        # Apply to the whole group so no single speaker gets blasted.
+        try:
+            group = self.device.group
+            if group and hasattr(group, "members"):
+                for member in group.members:
+                    member.volume = vol
+            else:
+                self.device.volume = vol
+        except Exception:  # noqa: BLE001
+            self.device.volume = vol
+        return {"ok": True, "volume": vol}
+
+    def get_volume(self) -> dict:
+        dev = self.device
+        return {"volume": dev.volume, "muted": bool(dev.mute)}
+
+    def set_mute(self, muted: bool) -> dict:
+        try:
+            group = self.device.group
+            if group and hasattr(group, "members"):
+                for member in group.members:
+                    member.mute = muted
+            else:
+                self.device.mute = muted
+        except Exception:  # noqa: BLE001
+            self.device.mute = muted
+        return {"ok": True, "muted": muted}
+
+    def seek(self, position: str) -> dict:
+        """Seek to a position like '0:01:30' (H:MM:SS)."""
+        self.device.seek(position)
+        return {"ok": True}
+
+    def play_queue_index(self, index: int) -> dict:
+        """Jump to a specific track in the queue (0-based)."""
+        self.device.play_from_queue(index)
+        return {"ok": True}
+
+    # -- queue management ----------------------------------------------------
+
+    def add_item_to_queue(self, item_id: str, is_container: bool = False) -> dict:
+        """Add an item to the queue by its Sonos item_id.
+
+        For tracks: fetches the item's DIDL metadata via BrowseMetadata and
+        adds it directly — this preserves streaming-service metadata.
+        For containers (albums, playlists): browses into the container and
+        adds every track inside.
+        """
+        dev = self.device
+
+        if is_container:
+            container_ref = self._make_container_ref(item_id)
+            result = dev.music_library.browse(
+                container_ref, start=0, max_items=500, full_album_art_uri=True
+            )
+            children = result.items if hasattr(result, "items") else (result or [])
+            count = 0
+            for child in children:
+                child_class = getattr(child, "item_class", "") or ""
+                child_is_container = child_class.startswith("object.container")
+                if not child_class:
+                    child_is_container = not isinstance(child, DidlTrack)
+                if not child_is_container:
+                    dev.add_to_queue(child)
+                    count += 1
+            if count == 0:
+                return {"ok": False, "error": "No playable tracks found in this item."}
+            return {"ok": True, "added": count}
+
+        # Single track: get its metadata and add it.
+        item = self._get_item_metadata(item_id)
+        if item is None:
+            return {"ok": False, "error": "Could not retrieve track metadata."}
+        dev.add_to_queue(item)
+        return {"ok": True, "added": 1}
+
+    def clear_queue(self) -> dict:
+        self.device.clear_queue()
+        return {"ok": True}
+
+    def remove_from_queue(self, index: int) -> dict:
+        """Remove a track from the queue by its 0-based index."""
+        dev = self.device
+        try:
+            size = dev.queue_size
+        except Exception:  # noqa: BLE001
+            size = None
+        if size is not None and not (0 <= index < size):
+            return {"ok": False, "error": "Index out of range."}
+        dev.remove_from_queue(index)
+        return {"ok": True}
+
+    # -- library browsing ----------------------------------------------------
+
+    def get_categories(self) -> list[dict]:
+        return [
+            {"id": c["id"], "label": c["label"], "icon": c["icon"]}
+            for c in BROWSE_CATEGORIES
+        ]
+
+    def browse(self, category_id: str, parent_id: Optional[str] = None,
+               start: int = 0, max_items: int = 100) -> dict:
+        """Browse a category, optionally drilling into a container item.
+
+        Top-level: uses get_music_library_information(search_type).
+        Drill-down: uses browse() with a DidlObject referencing parent_id —
+        this works at any depth because the item_id encodes the full path.
+        """
+        dev = self.device
+        cat = _CATEGORY_MAP.get(category_id)
+        if cat is None:
+            return {"error": f"Unknown category '{category_id}'", "items": []}
+
+        try:
+            if parent_id:
+                ref = self._make_container_ref(parent_id)
+                result = dev.music_library.browse(
+                    ref, start=start, max_items=max_items, full_album_art_uri=True
+                )
+            else:
+                result = dev.music_library.get_music_library_information(
+                    cat["soco_type"],
+                    start=start,
+                    max_items=max_items,
+                    full_album_art_uri=True,
+                )
+        except SoCoException as exc:
+            return {"error": str(exc), "items": []}
+
+        items_raw = result.items if hasattr(result, "items") else (result or [])
+        total = getattr(result, "total_matches", len(items_raw))
+        number_returned = getattr(result, "number_returned", len(items_raw))
+
+        ip = dev.ip_address
+        items = [_item_to_dict(item, ip) for item in items_raw]
+
+        return {
+            "category": category_id,
+            "parent_id": parent_id,
+            "items": items,
+            "total": total,
+            "returned": number_returned,
+            "start": start,
+        }
+
+    def search(self, query: str, category_id: str = "tracks",
+               max_items: int = 50) -> dict:
+        """Search the Sonos music library with a fuzzy term."""
+        dev = self.device
+        cat = _CATEGORY_MAP.get(category_id)
+        soco_type = cat["soco_type"] if cat else "tracks"
+        try:
+            result = dev.music_library.get_music_library_information(
+                soco_type,
+                search_term=query,
+                max_items=max_items,
+                full_album_art_uri=True,
+            )
+        except SoCoException as exc:
+            return {"error": str(exc), "items": []}
+
+        items_raw = result.items if hasattr(result, "items") else (result or [])
+        ip = dev.ip_address
+        items = [_item_to_dict(item, ip) for item in items_raw]
+        return {"query": query, "items": items}
+
+
+# Singleton used by the FastAPI app.
+controller = SonosController()
