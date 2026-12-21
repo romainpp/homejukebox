@@ -8,6 +8,7 @@ and control playback.
 
 from __future__ import annotations
 
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -26,6 +27,11 @@ STATIC_DIR = Path(__file__).parent / "static"
 # Short commit SHA injected at image build time (see Dockerfile / Actions).
 GIT_SHA = os.environ.get("GIT_SHA", "dev")[:7]
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
 
 # ---------------------------------------------------------------------------
 # Request models
@@ -41,6 +47,7 @@ class QueueAddRequest(BaseModel):
 
     item_id: str
     is_container: bool = False
+    play: bool = False
 
 
 class VolumeRequest(BaseModel):
@@ -231,7 +238,8 @@ def play_queue_index(req: PlayQueueIndexRequest):
 @app.post("/api/queue/add")
 def queue_add(req: QueueAddRequest):
     return _handle(
-        controller.add_item_to_queue, req.item_id, is_container=req.is_container
+        controller.add_item_to_queue, req.item_id,
+        is_container=req.is_container, play=req.play,
     )
 
 

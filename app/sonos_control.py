@@ -17,6 +17,7 @@ API notes (verified against SoCo source):
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from typing import Any, Optional
@@ -26,6 +27,8 @@ from soco import SoCo
 from soco.data_structures import DidlItem, DidlObject
 from soco.data_structures_entry import from_didl_string
 from soco.exceptions import SoCoException
+
+log = logging.getLogger("homejukebox.sonos")
 
 # ---------------------------------------------------------------------------
 # Browsable top-level categories shown in the UI.
@@ -453,41 +456,75 @@ class SonosController:
 
     # -- queue management ----------------------------------------------------
 
-    def add_item_to_queue(self, item_id: str, is_container: bool = False) -> dict:
+    def add_item_to_queue(self, item_id: str, is_container: bool = False,
+                          play: bool = False) -> dict:
         """Add an item to the queue by its Sonos item_id.
 
         For tracks: fetches the item's DIDL metadata via BrowseMetadata and
         adds it directly — this preserves streaming-service metadata.
         For containers (albums, playlists): browses into the container and
         adds every track inside.
+        With play=True, playback jumps to the first newly added track.
         """
         dev = self.device
+        try:
+            start_index = dev.queue_size
+        except Exception:  # noqa: BLE001
+            start_index = 0
+        log.info("Queue add: item_id=%r is_container=%s play=%s queue_size=%d",
+                 item_id, is_container, play, start_index)
 
-        if is_container:
-            container_ref = self._make_container_ref(item_id)
-            result = dev.music_library.browse(
-                container_ref, start=0, max_items=500, full_album_art_uri=True
-            )
-            children = result.items if hasattr(result, "items") else (result or [])
-            count = 0
-            for child in children:
-                child_class = getattr(child, "item_class", "") or ""
-                child_is_container = child_class.startswith("object.container")
-                if not child_class:
-                    child_is_container = not isinstance(child, DidlItem)
-                if not child_is_container:
-                    dev.add_to_queue(child)
-                    count += 1
-            if count == 0:
-                return {"ok": False, "error": "No playable tracks found in this item."}
-            return {"ok": True, "added": count}
+        try:
+            if is_container:
+                container_ref = self._make_container_ref(item_id)
+                result = dev.music_library.browse(
+                    container_ref, start=0, max_items=500, full_album_art_uri=True
+                )
+                children = result.items if hasattr(result, "items") else (result or [])
+                count = 0
+                for child in children:
+                    child_class = getattr(child, "item_class", "") or ""
+                    child_is_container = child_class.startswith("object.container")
+                    if not child_class:
+                        child_is_container = not isinstance(child, DidlItem)
+                    if not child_is_container:
+                        dev.add_to_queue(child)
+                        count += 1
+                log.info("Container add: %d children, %d tracks queued",
+                         len(children), count)
+                if count == 0:
+                    return {"ok": False, "error": "No playable tracks found in this item."}
+                if play:
+                    log.info("Playing from queue index %d", start_index)
+                    dev.play_from_queue(start_index)
+                return {"ok": True, "added": count}
 
-        # Single track: get its metadata and add it.
-        item = self._get_item_metadata(item_id)
-        if item is None:
-            return {"ok": False, "error": "Could not retrieve track metadata."}
-        dev.add_to_queue(item)
-        return {"ok": True, "added": 1}
+            # Single track: get its metadata and add it.
+            item = self._get_item_metadata(item_id)
+            if item is None:
+                log.warning("No metadata returned for item_id=%r", item_id)
+                return {"ok": False, "error": "Could not retrieve track metadata."}
+            resources = getattr(item, "resources", None) or []
+            uri = getattr(resources[0], "uri", None) if resources else None
+            log.info("Track metadata: title=%r uri=%r resources=%d",
+                     getattr(item, "title", None), uri, len(resources))
+            if not uri:
+                return {
+                    "ok": False,
+                    "error": "This item has no playable stream URI — it may be "
+                             "an unsupported favorite type (e.g. a radio station).",
+                }
+            dev.add_to_queue(item)
+            if play:
+                log.info("Playing from queue index %d", start_index)
+                dev.play_from_queue(start_index)
+            return {"ok": True, "added": 1}
+
+        except ConnectionError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Queue add failed for item_id=%r", item_id)
+            return {"ok": False, "error": str(exc)}
 
     def clear_queue(self) -> dict:
         self.device.clear_queue()

@@ -649,8 +649,15 @@ function renderBrowseItems(items, append = false) {
     if (sub) info.appendChild(el('div', 'track-item-sub', sub));
     li.appendChild(info);
 
-    // Actions: add to queue
+    // Actions: play now + add to queue
     const actions = el('div', 'track-item-actions');
+    const btnPlay = el('button', 'btn btn-play-now', '▶');
+    btnPlay.title = item.is_container ? 'Play all now' : 'Play now';
+    btnPlay.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await addToQueue(item, true);
+    });
+    actions.appendChild(btnPlay);
     const btnAdd = el('button', 'btn btn-add', '+');
     btnAdd.title = item.is_container ? 'Add all to queue' : 'Add to queue';
     btnAdd.addEventListener('click', async (e) => {
@@ -717,19 +724,26 @@ $('#btn-browse-more').addEventListener('click', () => {
 // Add to queue
 // ---------------------------------------------------------------------------
 
-async function addToQueue(item) {
+async function addToQueue(item, playNow = false) {
   try {
     const body = {
       item_id: item.item_id,
       is_container: !!item.is_container,
+      play: playNow,
     };
     const result = await API.post('/api/queue/add', body);
     const added = result.added || 1;
-    showToast(
-      added > 1 ? `Added ${added} tracks to queue` : 'Added to queue',
-      'success'
-    );
-    loadUpNext();
+    if (playNow) {
+      showToast('Playing…', 'success');
+      setTimeout(refreshNowPlaying, 600);
+      setTimeout(loadUpNext, 900);
+    } else {
+      showToast(
+        added > 1 ? `Added ${added} tracks to queue` : 'Added to queue',
+        'success'
+      );
+      loadUpNext();
+    }
     if ($('#view-queue').classList.contains('active')) loadQueue();
   } catch (e) {
     showToast(e.message, 'error');
@@ -769,8 +783,9 @@ async function performSearch(q) {
     );
     renderTrackList(container, data.items || [], {
       showAdd: true,
-      showPlayNow: false,
+      showPlayNow: true,
       onAdd: (item) => addToQueue(item),
+      onPlayNow: (item) => addToQueue(item, true),
       onContainerTap: (item) => {
         // Drill into a search result container via browse.
         const catId = category === 'albums' ? 'albums' : category === 'artists' ? 'artists' : 'tracks';

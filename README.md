@@ -153,7 +153,8 @@ Tips:
 
 1. Open `http://<NAS-IP>:3366` on your phone (connected to your Wi-Fi/LAN).
 2. **Browse** or **Search** to find music.
-3. Tap **+** to add a track (or a whole album/playlist) to the queue.
+3. Tap **▶** to play a track (or album/playlist) immediately, or **+** to add
+   it to the queue for later.
 4. Go to **Queue** to see what's coming up, tap **▶** on any track to play it now.
 5. Use the **Playing** tab to control playback and volume.
 
