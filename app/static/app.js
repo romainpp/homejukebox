@@ -119,7 +119,7 @@ function navigate(viewName) {
 
   if (viewName === 'queue') loadQueue();
   if (viewName === 'browse' && state.browseStack.length === 0) loadCategories();
-  if (viewName === 'now-playing') { refreshNowPlaying(); loadUpNext(); }
+  if (viewName === 'now-playing') { refreshNowPlaying(); loadUpNext(); loadSpeakers(); }
 }
 
 document.addEventListener('click', (e) => {
@@ -138,8 +138,8 @@ async function checkStatus() {
     state.room = s.room;
     updateConnectionBanner();
     if (s.connected) {
-      $('#room-name').textContent = s.room || '';
-      $('#room-name').classList.remove('hidden');
+      if (s.ip) $('#room-select').value = s.ip;
+      $('#room-members').textContent = (s.members || []).join(' + ');
     }
     return s.connected;
   } catch (e) {
@@ -167,11 +167,48 @@ $('#btn-reconnect').addEventListener('click', async () => {
     state.connected = true;
     state.room = r.room;
     updateConnectionBanner();
-    $('#room-name').textContent = r.room;
+    loadSpeakers();
     showToast(`Connected to ${r.room}`, 'success');
     refreshNowPlaying();
   } catch (e) {
     showToast(e.message, 'error');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Speaker / group selector
+// ---------------------------------------------------------------------------
+
+async function loadSpeakers() {
+  try {
+    const data = await API.get('/api/speakers');
+    const sel = $('#room-select');
+    sel.innerHTML = '';
+    (data.targets || []).forEach((t) => {
+      const opt = document.createElement('option');
+      opt.value = t.ip;
+      const count = (t.members || []).length;
+      opt.textContent = t.is_group ? `${t.name} +${count - 1}` : t.name;
+      opt.title = (t.members || []).join(' + ');
+      sel.appendChild(opt);
+    });
+    if (data.current_ip) sel.value = data.current_ip;
+  } catch (e) { /* keep existing options */ }
+}
+
+$('#room-select').addEventListener('change', async (e) => {
+  const ip = e.target.value;
+  if (!ip) return;
+  try {
+    await API.post('/api/speakers/select', { ip });
+    showToast('Speaker switched', 'success');
+    await checkStatus();
+    refreshNowPlaying();
+    refreshVolume();
+    loadUpNext();
+    if ($('#view-queue').classList.contains('active')) loadQueue();
+  } catch (err) {
+    showToast(err.message, 'error');
   }
 });
 
@@ -441,7 +478,9 @@ function renderTrackList(container, items, opts = {}) {
     // Info
     const info = el('div', 'track-item-info');
     info.appendChild(el('div', 'track-item-title', item.title || 'Unknown'));
-    const sub = [item.artist, item.album].filter(Boolean).join(' — ');
+    const subParts = [item.artist, item.album].filter(Boolean);
+    if (item.category) subParts.push(item.category);
+    const sub = subParts.join(' — ');
     if (sub) info.appendChild(el('div', 'track-item-sub', sub));
     li.appendChild(info);
 
@@ -723,6 +762,9 @@ async function performSearch(q) {
       },
       emptyText: `No results for "${q}".`,
     });
+    if (data.errors && data.errors.length && (!data.items || data.items.length === 0)) {
+      showToast(data.errors[0], 'error');
+    }
   } catch (e) {
     showToast(e.message, 'error');
   } finally {
@@ -763,6 +805,7 @@ async function init() {
     refreshNowPlaying();
     refreshVolume();
     loadUpNext();
+    loadSpeakers();
   }
   startPolling();
 

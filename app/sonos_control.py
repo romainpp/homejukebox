@@ -43,6 +43,9 @@ BROWSE_CATEGORIES = [
 
 _CATEGORY_MAP = {c["id"]: c for c in BROWSE_CATEGORIES}
 
+# Categories searched when the frontend asks for "all".
+SEARCH_CATEGORIES = ["tracks", "albums", "artists", "sonos_playlists", "favorites"]
+
 
 def _item_to_dict(item: Any, device_ip: str, queue_index: Optional[int] = None) -> dict:
     """Normalise a SoCo DIDL item into a JSON-friendly dict."""
@@ -66,7 +69,7 @@ def _item_to_dict(item: Any, device_ip: str, queue_index: Optional[int] = None) 
     album = getattr(item, "album", None)
     if album:
         d["album"] = album
-    # URI: DidlTrack has .uri via its first resource; containers may not.
+    # URI: tracks carry it via their first resource; containers may not.
     uri = getattr(item, "uri", None)
     if not uri:
         resources = getattr(item, "resources", None) or []
@@ -155,6 +158,95 @@ class SonosController:
                 self._device = None
                 return False
 
+    def list_targets(self) -> list[dict]:
+        """List controllable targets: one entry per group coordinator.
+
+        A target is a room (single speaker) or a Sonos group. Transport
+        commands only work on coordinators, so grouped members are shown as
+        part of their coordinator's entry rather than separately.
+        """
+        try:
+            devices = list(soco.discover(timeout=5) or [])
+        except Exception as exc:  # noqa: BLE001
+            self._last_error = str(exc)
+            return []
+        targets: dict[str, dict] = {}
+        for dev in devices:
+            try:
+                group = dev.group
+                coord = group.coordinator if group is not None else dev
+                members = (
+                    [m.player_name for m in group.members]
+                    if group is not None
+                    else [dev.player_name]
+                )
+                key = coord.ip_address
+                if key not in targets:
+                    targets[key] = {
+                        "ip": coord.ip_address,
+                        "uid": coord.uid,
+                        "name": coord.player_name,
+                        "members": sorted(members),
+                    }
+                else:
+                    merged = set(targets[key]["members"]) | set(members)
+                    targets[key]["members"] = sorted(merged)
+                targets[key]["is_group"] = len(targets[key]["members"]) > 1
+            except Exception:  # noqa: BLE001
+                continue
+        return list(targets.values())
+
+    def select_target(self, ip: str) -> dict:
+        """Switch control to the speaker/group whose coordinator has this IP."""
+        with self._lock:
+            try:
+                dev = SoCo(ip)
+                dev.player_name  # noqa: B018 — sanity check: speak to the device
+                self._device = dev
+                self._fixed_ip = ip  # keep this target across reconnects
+                self._last_error = None
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = str(exc)
+                raise ConnectionError(f"Could not connect to {ip}: {exc}") from exc
+        return self.target_status()
+
+    def target_status(self) -> dict:
+        """Status of the currently selected target, including group members."""
+        if self._device is None:
+            return {
+                "connected": False,
+                "room": None,
+                "ip": None,
+                "members": [],
+                "is_group": False,
+                "last_error": self._last_error,
+            }
+        try:
+            dev = self._device
+            group = dev.group
+            members = (
+                sorted(m.player_name for m in group.members)
+                if group is not None
+                else [dev.player_name]
+            )
+            return {
+                "connected": True,
+                "room": dev.player_name,
+                "ip": dev.ip_address,
+                "members": members,
+                "is_group": len(members) > 1,
+                "last_error": None,
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "connected": False,
+                "room": None,
+                "ip": None,
+                "members": [],
+                "is_group": False,
+                "last_error": str(exc),
+            }
+
     # -- helpers ------------------------------------------------------------
 
     @property
@@ -170,6 +262,10 @@ class SonosController:
     @property
     def connected(self) -> bool:
         return self._device is not None
+
+    @property
+    def current_ip(self) -> Optional[str]:
+        return self._device.ip_address if self._device is not None else None
 
     @property
     def room_name(self) -> str:
@@ -201,7 +297,7 @@ class SonosController:
     def _get_item_metadata(self, item_id: str) -> Optional[DidlObject]:
         """Fetch an item's full DIDL metadata via ContentDirectory BrowseMetadata.
 
-        Returns a DidlObject (e.g. DidlTrack) that can be passed directly
+        Returns a DidlObject (e.g. a track item) that can be passed directly
         to device.add_to_queue(), preserving all streaming-service metadata.
         """
         response = self.device.contentDirectory.Browse([
@@ -458,26 +554,48 @@ class SonosController:
             "start": start,
         }
 
-    def search(self, query: str, category_id: str = "tracks",
+    def search(self, query: str, category_id: str = "all",
                max_items: int = 50) -> dict:
-        """Search the Sonos music library with a fuzzy term."""
-        dev = self.device
-        cat = _CATEGORY_MAP.get(category_id)
-        soco_type = cat["soco_type"] if cat else "tracks"
-        try:
-            result = dev.music_library.get_music_library_information(
-                soco_type,
-                search_term=query,
-                max_items=max_items,
-                full_album_art_uri=True,
-            )
-        except SoCoException as exc:
-            return {"error": str(exc), "items": []}
+        """Search the music library, playlists and favorites with a fuzzy term.
 
-        items_raw = result.items if hasattr(result, "items") else (result or [])
+        With category_id="all", several categories are searched and merged;
+        per-category failures are collected in `errors` instead of failing
+        the whole request.
+        """
+        dev = self.device
+        categories = SEARCH_CATEGORIES if category_id == "all" else [category_id]
+        per_category = max(10, max_items // len(categories))
+
+        items: list[dict] = []
+        errors: list[str] = []
+        seen: set = set()
         ip = dev.ip_address
-        items = [_item_to_dict(item, ip) for item in items_raw]
-        return {"query": query, "items": items}
+
+        for cat_id in categories:
+            cat = _CATEGORY_MAP.get(cat_id)
+            if cat is None:
+                continue
+            try:
+                result = dev.music_library.get_music_library_information(
+                    cat["soco_type"],
+                    search_term=query,
+                    max_items=per_category,
+                    full_album_art_uri=True,
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{cat['label']}: {exc}")
+                continue
+            items_raw = result.items if hasattr(result, "items") else (result or [])
+            for item in items_raw:
+                d = _item_to_dict(item, ip)
+                d["category"] = cat["label"]
+                key = (d.get("item_id"), d.get("uri"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                items.append(d)
+
+        return {"query": query, "items": items[:max_items], "errors": errors}
 
 
 # Singleton used by the FastAPI app.

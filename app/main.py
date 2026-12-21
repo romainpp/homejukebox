@@ -58,6 +58,10 @@ class RemoveFromQueueRequest(BaseModel):
     index: int
 
 
+class SelectTargetRequest(BaseModel):
+    ip: str
+
+
 # ---------------------------------------------------------------------------
 # App lifecycle
 # ---------------------------------------------------------------------------
@@ -100,17 +104,22 @@ def _handle(func, *args, **kwargs):
 
 @app.get("/api/status")
 def status():
-    return {
-        "connected": controller.connected,
-        "room": controller.room_name if controller.connected else None,
-        "last_error": controller.last_error,
-    }
+    return controller.target_status()
 
 
 @app.get("/api/speakers")
 def speakers():
-    """List discovered Sonos speakers (for the settings/debug view)."""
-    return {"speakers": controller.discover()}
+    """List controllable targets (rooms/groups) and the current selection."""
+    return {
+        "targets": controller.list_targets(),
+        "current_ip": controller.current_ip,
+    }
+
+
+@app.post("/api/speakers/select")
+def select_speaker(req: SelectTargetRequest):
+    """Switch control to another speaker or group (coordinator IP)."""
+    return _handle(controller.select_target, req.ip)
 
 
 @app.post("/api/reconnect")
@@ -246,7 +255,7 @@ def browse(
 @app.get("/api/search")
 def search(
     q: str = Query(..., min_length=1),
-    category: str = Query("tracks"),
+    category: str = Query("all"),
     limit: int = Query(50, ge=1, le=200),
 ):
     return _handle(controller.search, q, category_id=category, max_items=limit)

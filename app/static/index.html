@@ -22,8 +22,9 @@
   <section id="view-now-playing" class="view active">
     <header class="view-header">
       <h1>HomeJukebox</h1>
-      <span id="room-name" class="room-badge"></span>
+      <select id="room-select" class="room-select" title="Choose speaker or group"></select>
     </header>
+    <div id="room-members" class="muted room-members"></div>
 
     <div class="now-playing-card">
       <div class="album-art-wrapper">
@@ -101,6 +102,7 @@
     <div class="search-container">
       <input type="search" id="search-input" class="search-input" placeholder="Search your music library…" autocomplete="off">
       <select id="search-category" class="search-category">
+        <option value="all" selected>All</option>
         <option value="tracks">Tracks</option>
         <option value="albums">Albums</option>
         <option value="artists">Artists</option>

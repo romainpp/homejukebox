@@ -13,7 +13,10 @@ phone's browser. No app install, no Sonos account needed.
 - **Browse** — drill into Artists / Albums / Tracks / Genres / Imported playlists /
   Sonos playlists / Favorites (includes streaming services like Spotify, Apple Music,
   TuneIn radio, etc.)
-- **Search** — search your Sonos music library by track, album or artist
+- **Search** — search across tracks, albums, artists, Sonos playlists and
+  favorites at once
+- **Speaker & group selector** — switch between rooms and Sonos groups from
+  the dropdown in the header
 - **Mobile-first** — designed for phones, works great on desktop too
 - **Local only** — talks directly to your Sonos speaker over UPnP, no cloud
 
@@ -125,6 +128,11 @@ its IP address. Alternatively, check your router's DHCP client list.
 3. Tap **+** to add a track (or a whole album/playlist) to the queue.
 4. Go to **Queue** to see what's coming up, tap **▶** on any track to play it now.
 5. Use the **Playing** tab to control playback and volume.
+
+The selected speaker/group is kept in memory only — after a container restart
+it falls back to `SONOS_IP` / `SONOS_ROOM` or the first discovered speaker.
+To control a single speaker that is part of a group, ungroup it in the Sonos
+app first (transport commands only work on group coordinators).
 
 ### Tips for parties
 
