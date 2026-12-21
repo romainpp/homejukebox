@@ -27,7 +27,8 @@ Guest's phone  →  HTTP  →  HomeJukebox (Docker on your NAS)  →  UPnP/SOAP 
 - **Backend:** Python / FastAPI / [SoCo](https://github.com/SoCo/SoCo) — discovers
   and controls Sonos speakers on the local network.
 - **Frontend:** vanilla HTML/CSS/JS single-page app (no build step, no CDN).
-- **Deployment:** single Docker container, `host` networking for UPnP discovery.
+- **Deployment:** prebuilt Docker image (GitHub Container Registry, built
+  automatically by GitHub Actions on every push), `host` networking for UPnP discovery.
 
 ## Prerequisites
 
@@ -40,35 +41,43 @@ Guest's phone  →  HTTP  →  HomeJukebox (Docker on your NAS)  →  UPnP/SOAP 
 
 ## Deployment on UGREEN NAS
 
-The `docker-compose.yml` builds directly from this GitHub repository — you only
-need that one file on your NAS, nothing else.
+A prebuilt Docker image is published automatically to **GitHub Container
+Registry** on every push to `main` (see `.github/workflows/docker-image.yml`).
+Installing on the NAS needs **no git, no source files, and no build** — just one
+small compose file.
 
-### 1. Put the code on GitHub
+### 1. One-time: make the image package public
 
-Create a repository (e.g. `romainpp/homejukebox`) and push this project to it.
-The repo must be **public** for the NAS to build from it without Git credentials
-(or configure Git credentials on the NAS for a private repo).
+GitHub publishes container packages as **private** by default, even for public
+repos. Once the first workflow run has finished (see the repo's **Actions** tab):
 
-### 2. Create a folder on your NAS with only the compose file
+1. Open https://github.com/romainpp?tab=packages
+2. Click the **homejukebox** package → **Package settings**
+3. Under **Danger Zone**, click **Change visibility** → choose **Public**
 
-```bash
-mkdir -p /volume1/docker/homejukebox
-cd /volume1/docker/homejukebox
-```
+### 2. Install on the NAS
 
-Copy `docker-compose.yml` into that folder (via SMB, `scp`, or the UGREEN Files
-app). No other files are needed — Docker clones the repo from GitHub at build time.
-
-### 3. Build and start
-
-SSH into your NAS (or use the Terminal in Container Manager) and run:
+SSH into the NAS and run:
 
 ```bash
-cd /volume1/docker/homejukebox
-docker compose up -d --build
+mkdir -p /volume1/docker/homejukebox && cd /volume1/docker/homejukebox
+cat > docker-compose.yml <<'EOF'
+services:
+  homejukebox:
+    image: ghcr.io/romainpp/homejukebox:latest
+    container_name: homejukebox
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      PORT: "3366"
+      # SONOS_IP: "192.168.1.100"
+      # SONOS_ROOM: "Living Room"
+EOF
+docker compose pull
+docker compose up -d
 ```
 
-### 4. Open the interface
+### 3. Open the interface
 
 Find your NAS's IP address (e.g. `192.168.1.10`), then open in any browser on
 your local network:
@@ -81,15 +90,11 @@ That's it. Anyone on your LAN can now open that URL and start queuing music.
 
 ### Updating after pushing new code to GitHub
 
+Every push to `main` triggers a new image build. On the NAS:
+
 ```bash
 cd /volume1/docker/homejukebox
-docker compose up -d --build
-```
-
-If the rebuild seems to use stale code, force it:
-
-```bash
-docker compose build --no-cache && docker compose up -d
+docker compose pull && docker compose up -d
 ```
 
 ### Configuration (optional)
@@ -159,8 +164,9 @@ its IP address. Alternatively, check your router's DHCP client list.
 docker compose logs homejukebox
 ```
 
-Common issues: port 3366 already in use (change `PORT`), or Python dependency
-errors (rebuild with `docker compose build --no-cache`).
+Common issues: port 3366 already in use (change `PORT`), or image pull errors
+(`unauthorized` / `permission denied` → make the GHCR package public, see
+Deployment step 1).
 
 ## Development
 

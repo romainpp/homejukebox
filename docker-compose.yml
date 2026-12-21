@@ -1,11 +1,10 @@
 services:
   homejukebox:
-    # Build directly from GitHub — no need to copy any files to the NAS.
-    # Docker clones the repo's default branch and uses it as the build context.
-    # (The repo must be public, or the NAS needs Git credentials for a private one.)
-    build:
-      context: https://github.com/romainpp/homejukebox.git
-    # For local development instead, comment out the build block above and use:
+    # Prebuilt image, published automatically to GitHub Container Registry on
+    # every push to main (see .github/workflows/docker-image.yml).
+    # No git, no source files, no build needed on the NAS.
+    image: ghcr.io/romainpp/homejukebox:latest
+    # Local development instead? Comment out the image line above and use:
     # build: .
     container_name: homejukebox
     restart: unless-stopped
@@ -14,18 +13,10 @@ services:
     # so this works fine. The app will be reachable on port 3366 of the NAS.
     network_mode: host
     environment:
-      # Optional: pin a specific Sonos speaker by its IP address.
-      # Useful if auto-discovery fails or you have multiple speakers and want
-      # to target a specific one. Leave empty to auto-discover.
+      # Optional: pin a specific Sonos speaker by IP if auto-discovery fails.
       # SONOS_IP: "192.168.1.100"
-      # Optional: pick a speaker by room name (e.g. "Living Room").
+      # Optional: pick a speaker by room name.
       # SONOS_ROOM: "Living Room"
       PORT: "3366"
-    # If you prefer bridge networking (auto-discovery will NOT work), remove
-    # network_mode: host, use the ports mapping below, and set SONOS_IP:
-    # ports:
-    #   - "3366:3366"
 
-# To pull the latest code from GitHub after pushing changes:
-#   docker compose up -d --build
-# (add --no-cache to docker compose build if a rebuild seems to use stale code)
+# Install or update:  docker compose pull && docker compose up -d
