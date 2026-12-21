@@ -12,8 +12,10 @@ COPY app/ ./app/
 # SoCo uses UDP broadcast for speaker discovery, so the container should run
 # with host networking (see docker-compose.yml). SONOS_IP can be used as a
 # fallback if discovery fails.
+ARG GIT_SHA=dev
 ENV PYTHONUNBUFFERED=1 \
-    PORT=3366
+    PORT=3366 \
+    GIT_SHA=${GIT_SHA}
 
 EXPOSE 3366
 

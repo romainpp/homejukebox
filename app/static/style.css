@@ -547,6 +547,15 @@ input[type="range"]::-moz-range-thumb {
   justify-content: flex-end;
 }
 
+/* ---------- Version badge ---------- */
+.app-version {
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 /* ---------- Browse sections & hints ---------- */
 .browse-section-title {
   font-size: 0.8rem;

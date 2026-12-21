@@ -8,6 +8,7 @@ and control playback.
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -17,9 +18,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import __version__
 from .sonos_control import controller
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+# Short commit SHA injected at image build time (see Dockerfile / Actions).
+GIT_SHA = os.environ.get("GIT_SHA", "dev")[:7]
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +82,15 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="HomeJukebox", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def no_cache_frontend(request, call_next):
+    """Revalidate the frontend on every load so updates need no hard refresh."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # ---------------------------------------------------------------------------
 # Exception helper
 # ---------------------------------------------------------------------------
@@ -104,7 +118,11 @@ def _handle(func, *args, **kwargs):
 
 @app.get("/api/status")
 def status():
-    return controller.target_status()
+    return {
+        **controller.target_status(),
+        "version": __version__,
+        "git_sha": GIT_SHA,
+    }
 
 
 @app.get("/api/speakers")

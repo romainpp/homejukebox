@@ -100,6 +100,11 @@ cd /volume1/docker/homejukebox
 docker compose pull && docker compose up -d
 ```
 
+The header shows the running version and commit (e.g. `v1.3.0 · eca9a8e`).
+Compare the commit with the latest one on the repo page to confirm the NAS is
+up to date. The frontend is served with `Cache-Control: no-cache`, so a normal
+page reload is enough to pick up updates.
+
 ### Configuration (optional)
 
 Edit `docker-compose.yml` to customize:

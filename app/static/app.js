@@ -136,6 +136,9 @@ async function checkStatus() {
     const s = await API.get('/api/status');
     state.connected = s.connected;
     state.room = s.room;
+    $('#app-version').textContent = s.version
+      ? `v${s.version}${s.git_sha && s.git_sha !== 'dev' ? ' · ' + s.git_sha : ''}`
+      : '';
     updateConnectionBanner();
     if (s.connected) {
       if (s.ip) $('#room-select').value = s.ip;
