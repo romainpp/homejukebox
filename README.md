@@ -10,9 +10,9 @@ phone's browser. No app install, no Sonos account needed.
 - **Now Playing** — live view of the current track, album art, progress bar
 - **Full playback control** — play/pause, skip, previous, stop, seek, volume, mute
 - **Queue management** — see the full queue, jump to any track, remove tracks, clear
-- **Browse** — drill into Artists / Albums / Tracks / Genres / Imported playlists /
-  Sonos playlists / Favorites (includes streaming services like Spotify, Apple Music,
-  TuneIn radio, etc.)
+- **Browse** — Quick picks (⭐ Favorites and 📻 Sonos playlists, where streaming
+  services like Apple Music, Qobuz and Tidal appear) plus your NAS library:
+  Artists / Albums / Tracks / Genres / Imported playlists
 - **Search** — search across tracks, albums, artists, Sonos playlists and
   favorites at once
 - **Speaker & group selector** — switch between rooms and Sonos groups from
@@ -120,6 +120,29 @@ docker compose up -d
 
 Open the Sonos app → **Settings → System → About My System** — each player lists
 its IP address. Alternatively, check your router's DHCP client list.
+
+## Preparing for guests (stocking Favorites)
+
+Guests can't search the full Apple Music / Qobuz / Tidal catalogs through
+HomeJukebox — Sonos doesn't expose those catalogs to third-party apps. But
+anything you heart or playlist in the Sonos app becomes available to them,
+played through Sonos's native (reliable, full-quality) service integrations:
+
+1. Open the **Sonos app** and search Apple Music, Qobuz, Tidal, … as usual.
+2. Tap the **heart** on tracks or albums you want guests to have — they land in
+   **Favorites** (HomeJukebox → Browse → ⭐ Favorites).
+3. Or create **Sonos Playlists** (e.g. "Party", "Dinner") from any service —
+   they appear under Browse → 📻 Sonos playlists.
+4. Guests open HomeJukebox, pick their speaker/group in the header dropdown,
+   then browse the Quick picks or use Search (All) and tap **+** to queue.
+
+Tips:
+- Heart whole **albums**, not just single tracks, so guests have options.
+- If Favorites or Sonos playlists is empty, HomeJukebox shows these
+  instructions right in the app.
+- Guests with their own subscriptions can also cast directly to your Sonos:
+  Apple Music via **AirPlay**, Tidal via **Tidal Connect**, Qobuz via
+  **Qobuz Connect** — no HomeJukebox needed for them.
 
 ## Usage
 

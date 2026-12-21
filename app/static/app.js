@@ -537,25 +537,32 @@ async function loadCategories() {
 
   try {
     const data = await API.get('/api/categories');
-    const grid = el('div', 'category-grid');
-    grid.style.gridColumn = '1 / -1';
+    const quick = data.categories.filter((c) => c.id === 'favorites' || c.id === 'sonos_playlists');
+    const library = data.categories.filter((c) => c.id !== 'favorites' && c.id !== 'sonos_playlists');
 
-    data.categories.forEach((cat) => {
-      const card = el('div', 'category-card');
-      card.appendChild(el('span', 'cat-icon', cat.icon));
-      card.appendChild(el('span', 'cat-label', cat.label));
-      card.addEventListener('click', () => {
-        state.browseStack = [{ categoryId: cat.id, parentId: null, title: cat.label }];
-        browseCategory(cat.id, null, cat.label);
+    const addSection = (title, cats) => {
+      if (!cats.length) return;
+      const li = el('li');
+      li.style.listStyle = 'none';
+      li.appendChild(el('div', 'browse-section-title', title));
+      const grid = el('div', 'category-grid');
+      cats.forEach((cat) => {
+        const card = el('div', 'category-card');
+        card.appendChild(el('span', 'cat-icon', cat.icon));
+        card.appendChild(el('span', 'cat-label', cat.label));
+        if (cat.hint) card.appendChild(el('span', 'cat-hint', cat.hint));
+        card.addEventListener('click', () => {
+          state.browseStack = [{ categoryId: cat.id, parentId: null, title: cat.label }];
+          browseCategory(cat.id, null, cat.label);
+        });
+        grid.appendChild(card);
       });
-      grid.appendChild(card);
-    });
+      li.appendChild(grid);
+      container.appendChild(li);
+    };
 
-    // The ul expects li children; wrap the grid.
-    const li = el('li');
-    li.style.listStyle = 'none';
-    li.appendChild(grid);
-    container.appendChild(li);
+    addSection('Quick picks — streaming & favorites', quick);
+    addSection('Music library', library);
   } catch (e) {
     showToast(e.message, 'error');
   }
@@ -598,7 +605,20 @@ function renderBrowseItems(items, append = false) {
 
   if (items.length === 0 && !append) {
     const li = el('li', 'empty-state');
-    li.innerHTML = '<span class="big">📭</span>Nothing found here.';
+    const top = state.browseStack[0];
+    const isQuickPick = top && state.browseStack.length === 1 &&
+      (top.categoryId === 'favorites' || top.categoryId === 'sonos_playlists');
+    if (isQuickPick && top.categoryId === 'favorites') {
+      li.innerHTML = '<span class="big">⭐</span>No favorites yet.<br>' +
+        'Heart tracks or albums in the Sonos app (Apple Music, Qobuz, Tidal…) ' +
+        'and they will appear here for your guests.';
+    } else if (isQuickPick) {
+      li.innerHTML = '<span class="big">📻</span>No Sonos playlists yet.<br>' +
+        'Build a playlist in the Sonos app from any music service ' +
+        'and it will appear here.';
+    } else {
+      li.innerHTML = '<span class="big">📭</span>Nothing found here.';
+    }
     container.appendChild(li);
     return;
   }

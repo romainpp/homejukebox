@@ -32,19 +32,23 @@ from soco.exceptions import SoCoException
 # "soco_type" maps to SoCo's MusicLibrary SEARCH_TRANSLATION keys.
 # ---------------------------------------------------------------------------
 BROWSE_CATEGORIES = [
+    # Quick picks first: streaming content (Apple Music, Qobuz, Tidal, …)
+    # reaches guests through Favorites and Sonos playlists.
+    {"id": "favorites",       "label": "Favorites",       "soco_type": "sonos_favorites", "icon": "⭐",
+     "hint": "Hearted in the Sonos app — Apple Music, Qobuz, Tidal…"},
+    {"id": "sonos_playlists", "label": "Sonos playlists", "soco_type": "sonos_playlists", "icon": "📻",
+     "hint": "Built in the Sonos app, from any music service"},
     {"id": "artists",         "label": "Artists",            "soco_type": "artists",         "icon": "🎤"},
     {"id": "albums",          "label": "Albums",             "soco_type": "albums",          "icon": "💿"},
     {"id": "tracks",          "label": "All tracks",         "soco_type": "tracks",          "icon": "🎵"},
     {"id": "genres",          "label": "Genres",             "soco_type": "genres",          "icon": "🏷️"},
     {"id": "playlists",       "label": "Imported playlists",  "soco_type": "playlists",       "icon": "📋"},
-    {"id": "sonos_playlists", "label": "Sonos playlists",     "soco_type": "sonos_playlists", "icon": "📻"},
-    {"id": "favorites",       "label": "Favorites",           "soco_type": "sonos_favorites", "icon": "⭐"},
 ]
 
 _CATEGORY_MAP = {c["id"]: c for c in BROWSE_CATEGORIES}
 
-# Categories searched when the frontend asks for "all".
-SEARCH_CATEGORIES = ["tracks", "albums", "artists", "sonos_playlists", "favorites"]
+# Categories searched when the frontend asks for "all" — quick picks first.
+SEARCH_CATEGORIES = ["favorites", "sonos_playlists", "tracks", "albums", "artists"]
 
 
 def _item_to_dict(item: Any, device_ip: str, queue_index: Optional[int] = None) -> dict:
@@ -505,7 +509,12 @@ class SonosController:
 
     def get_categories(self) -> list[dict]:
         return [
-            {"id": c["id"], "label": c["label"], "icon": c["icon"]}
+            {
+                "id": c["id"],
+                "label": c["label"],
+                "icon": c["icon"],
+                "hint": c.get("hint", ""),
+            }
             for c in BROWSE_CATEGORIES
         ]
 
